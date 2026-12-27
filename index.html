@@ -283,6 +283,7 @@
               <button type="button" id="btnAnalyze" class="bg-teal-600 text-white rounded-lg px-3 py-2 text-xs">선택한 사진 분석</button>
               <button type="button" id="btnClearPhotos" class="bg-slate-100 rounded-lg px-3 py-2 text-xs">사진 지우기</button>
             </div>
+            <p id="modeNotice" class="text-xs text-slate-600" aria-live="polite"></p>
             <div id="reviewBox" class="hidden space-y-2">
               <p class="text-xs text-slate-700">인식 결과를 확인하고 필요하면 JSON 값을 수정하세요. 확인 후에만 입력 칸에 반영됩니다.</p>
               <textarea id="reviewJson" rows="10" class="w-full border rounded-lg p-2 text-xs font-mono" aria-label="분석 결과 검토"></textarea>
@@ -1096,6 +1097,7 @@
         p.removeAttribute('src'); p.classList.add('hidden');
         document.getElementById('slot'+n+'Placeholder').classList.remove('hidden');
         document.getElementById('slot'+n+'Input').value = '';
+        document.getElementById('slot'+n+'Placeholder').innerHTML='사진 '+n+' 선택<br><span class="text-[10px] text-slate-500">'+(n===1?'잔액 · 시작/종료':'사회 · 신체 · 가사')+'</span>';
       });
       document.getElementById('btnAnalyze').disabled = false;
     }
@@ -1122,10 +1124,21 @@
         const n = slotStart+i;
         photoSlots[n-1] = f;
         const p = document.getElementById('slot'+n+'Preview');
-        if (p.src.startsWith('blob:')) URL.revokeObjectURL(p.src);
+        const ph = document.getElementById('slot'+n+'Placeholder');
+        p.classList.add('hidden'); p.removeAttribute('src');
+        ph.classList.remove('hidden');
+        ph.textContent = '사진 '+n+' 선택됨 · '+f.name;
+        // HEIC preview is optional. A decode failure must not block analysis.
         const url = URL.createObjectURL(f); uploadedOcrUrls.push(url);
-        p.src = url; p.classList.remove('hidden');
-        document.getElementById('slot'+n+'Placeholder').classList.add('hidden');
+        const probe = new Image();
+        probe.onload = () => {
+          if (photoSlots[n-1] !== f) return;
+          p.src=url; p.classList.remove('hidden'); ph.classList.add('hidden');
+        };
+        probe.onerror = () => {
+          if (photoSlots[n-1] === f) ph.textContent='사진 '+n+' 선택됨 · 미리보기 미지원';
+        };
+        probe.src=url;
       });
       showToast('사진을 선택했습니다. 분석 버튼을 누르세요.');
     }
@@ -1201,19 +1214,48 @@
       catch(e) { showToast('브라우저에 키를 저장할 수 없습니다.'); }
       updateAiBadge();
     }
+    function updateModeNotice() {
+      const cloud = document.getElementById('analysisMode').value === 'cloud';
+      document.getElementById('modeNotice').textContent = cloud
+        ? '분석 버튼을 누르면 선택한 사진이 Google Gemini로 전송됩니다. HEIC 미리보기가 없어도 분석할 수 있습니다.'
+        : '기본 OCR은 기기에서 인식합니다. HEIC 변환이 실패하면 Gemini 모드를 선택하거나 JPG를 사용하세요.';
+      document.getElementById('btnAnalyze').textContent = cloud ? 'Google로 보내 분석' : '선택한 사진 분석';
+    }
     function updateAiBadge() {
       const key = getGeminiKey(), badge = document.getElementById('aiModeBadge');
       document.getElementById('geminiApiKeyInput').value = key;
       badge.textContent = key ? 'Gemini 설정됨' : '기본 OCR';
+      document.getElementById('analysisMode').value = key ? 'cloud' : 'local';
+      updateModeNotice();
     }
-
+    function isHeic(file) {
+      return /\.(heic|heif)$/i.test(file.name || '') || /heic|heif/i.test(file.type || '');
+    }
+    async function nativeJpeg(file) {
+      const url=URL.createObjectURL(file);
+      try {
+        const img=new Image();
+        await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(new Error('브라우저가 HEIC를 열 수 없습니다.'));img.src=url;});
+        const canvas=document.createElement('canvas');
+        const scale=Math.min(1,3000/Math.max(img.width,img.height));
+        canvas.width=Math.max(1,Math.round(img.width*scale));
+        canvas.height=Math.max(1,Math.round(img.height*scale));
+        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+        return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('JPEG 변환 실패')),'image/jpeg',0.94));
+      } finally { URL.revokeObjectURL(url); }
+    }
     async function normalizeImageFile(file) {
-      if (/\.(heic|heif)$/i.test(file.name) || /heic|heif/i.test(file.type)) {
-        if (typeof heic2any === 'undefined') throw new Error('HEIC 변환기를 불러오지 못했습니다. JPG로 변환해 주세요.');
-        const out = await heic2any({blob:file,toType:'image/jpeg',quality:0.9});
-        return Array.isArray(out) ? out[0] : out;
+      if (!isHeic(file)) return file;
+      try { return await nativeJpeg(file); } catch(e) {}
+      try {
+        if (typeof heic2any === 'undefined') throw new Error('변환기 없음');
+        const out=await heic2any({blob:file,toType:'image/jpeg',quality:0.94});
+        const blob=Array.isArray(out)?out[0]:out;
+        if (!blob || !blob.size) throw new Error('빈 변환 결과');
+        return blob;
+      } catch(e) {
+        throw new Error('이 기기에서 HEIC 변환을 지원하지 않습니다. Gemini 모드를 선택하거나 사진을 JPG/PNG로 저장해 주세요.');
       }
-      return file;
     }
     async function imagePart(blob) {
       if (/heic|heif/i.test(blob.type) || /\.(heic|heif)$/i.test(blob.name || '')) {
@@ -1346,6 +1388,7 @@
         selectPhotos(e.target.files,n);e.target.value='';
       }));
       document.getElementById('btnAnalyze').addEventListener('click',runAnalysis);
+      document.getElementById('analysisMode').addEventListener('change',updateModeNotice);
       document.getElementById('btnClearPhotos').addEventListener('click',resetOcrUI);
       document.getElementById('btnApplyReview').addEventListener('click',()=>{
         try {
