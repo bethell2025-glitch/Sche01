@@ -8,6 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
   <style>
     body {
       font-family: "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -1210,6 +1211,24 @@
       return applied;
     }
 
+    function isHeicFile(file) {
+      const name = (file.name || '').toLowerCase();
+      const type = (file.type || '').toLowerCase();
+      return name.endsWith('.heic') || name.endsWith('.heif') || type.includes('heic') || type.includes('heif');
+    }
+
+    // 아이폰 HEIC/HEIF 사진을 Chrome 호환 JPEG로 자동 변환
+    async function normalizeImageFile(file) {
+      if (!isHeicFile(file)) return file;
+      if (typeof heic2any === 'undefined') {
+        throw new Error('HEIC 변환 라이브러리를 불러오지 못했습니다.');
+      }
+      const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.85 });
+      const blob = Array.isArray(converted) ? converted[0] : converted;
+      const newName = (file.name || 'photo.heic').replace(/\.(heic|heif)$/i, '.jpg');
+      return new File([blob], newName, { type: 'image/jpeg' });
+    }
+
     function preprocessImageForOcr(file) {
       return new Promise((resolve) => {
         const img = new Image();
@@ -1395,9 +1414,11 @@
       throw lastErr || new Error('네트워크 또는 시간 초과 오류');
     }
 
-    async function handleOcrFiles(fileList) {
-      const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
-      if (files.length === 0) {
+    async function handleOcrFiles(fileList, slotStart = 1) {
+      const rawFiles = Array.from(fileList || []).filter(f =>
+        (f.type && f.type.startsWith('image/')) || /\.(heic|heif|jpg|jpeg|png|webp)$/i.test(f.name || '')
+      );
+      if (rawFiles.length === 0) {
         showToast('이미지 파일을 선택해 주세요.');
         return;
       }
@@ -1407,18 +1428,6 @@
         openModal();
       }
 
-      const thumbs = document.getElementById('ocrThumbs');
-      thumbs.classList.remove('hidden');
-      files.forEach(file => {
-        const url = URL.createObjectURL(file);
-        uploadedOcrUrls.push(url);
-        const img = document.createElement('img');
-        img.src = url;
-        img.alt = file.name;
-        img.className = 'w-16 h-16 object-cover rounded-lg border border-teal-200 shrink-0 shadow-sm';
-        thumbs.appendChild(img);
-      });
-
       const progressWrap = document.getElementById('ocrProgressWrap');
       const statusText = document.getElementById('ocrStatusText');
       const pctText = document.getElementById('ocrPctText');
@@ -1427,6 +1436,52 @@
       const rawTextarea = document.getElementById('ocrRawText');
 
       progressWrap.classList.remove('hidden');
+      statusText.textContent = '사진 형식 확인 및 최적화 중...';
+      pctText.textContent = '10%';
+      progressBar.style.width = '10%';
+
+      // Convert any iPhone HEIC photos to JPEG first so Chrome & AI can display/read them
+      const files = [];
+      for (let i = 0; i < rawFiles.length; i++) {
+        const f = rawFiles[i];
+        try {
+          if (isHeicFile(f)) {
+            statusText.textContent = `아이폰 HEIC 사진 변환 중 (${i + 1}/${rawFiles.length}): ${f.name}...`;
+          }
+          const normalized = await normalizeImageFile(f);
+          files.push(normalized);
+        } catch (convErr) {
+          console.warn('HEIC convert error:', convErr);
+          statusText.textContent = `HEIC 변환 실패 (${f.name}). 아이폰 설정 → 카메라 → 포맷을 '높은 호환성(JPG)'으로 바꾸거나 스크린샷으로 올려주세요.`;
+          pctText.textContent = '변환오류';
+          showToast('HEIC 사진 변환에 실패했습니다.');
+          return;
+        }
+      }
+
+      // Render converted JPEG previews in both slots and thumbnail strip
+      const thumbs = document.getElementById('ocrThumbs');
+      thumbs.classList.remove('hidden');
+      files.forEach((file, idx) => {
+        const url = URL.createObjectURL(file);
+        uploadedOcrUrls.push(url);
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = file.name;
+        img.className = 'w-16 h-16 object-cover rounded-lg border border-teal-200 shrink-0 shadow-sm';
+        thumbs.appendChild(img);
+
+        const targetSlot = slotStart + idx;
+        if (targetSlot === 1 || targetSlot === 2) {
+          const preview = document.getElementById(`slot${targetSlot}Preview`);
+          const placeholder = document.getElementById(`slot${targetSlot}Placeholder`);
+          if (preview && placeholder) {
+            preview.src = url;
+            preview.classList.remove('hidden');
+            placeholder.classList.add('hidden');
+          }
+        }
+      });
 
       const geminiKey = getGeminiKey();
       if (geminiKey) {
@@ -1459,12 +1514,14 @@
           showToast(`Gemini AI가 ${count}개 항목을 자동 입력했습니다!`);
           return;
         } catch (err) {
-          console.warn('Gemini Vision failed, falling back to Tesseract:', err);
+          console.warn('Gemini Vision failed:', err);
           const reason = (err && err.name === 'AbortError')
             ? '응답 시간 초과(30초)'
             : (err && err.message ? err.message : '알 수 없는 오류');
-          statusText.textContent = `AI 실패(${reason}) — 기본 OCR로 전환합니다...`;
-          showToast(`AI 인식 실패: ${reason}`);
+          statusText.textContent = `Gemini AI 오류: ${reason}`;
+          pctText.textContent = '오류';
+          showToast(`AI 오류: ${reason}`);
+          return;
         }
       }
 
@@ -1596,9 +1653,7 @@
       headerPhotoInput.addEventListener('change', (e) => {
         if (e.target.files && e.target.files.length > 0) {
           if (document.getElementById('memoModal').classList.contains('hidden')) openModal();
-          if (e.target.files.length >= 1) setSlotPreview(1, e.target.files[0]);
-          if (e.target.files.length >= 2) setSlotPreview(2, e.target.files[1]);
-          handleOcrFiles(e.target.files);
+          handleOcrFiles(e.target.files, 1);
           e.target.value = '';
         }
       });
@@ -1614,16 +1669,14 @@
 
       document.getElementById('slot1Input').addEventListener('change', (e) => {
         if (e.target.files && e.target.files[0]) {
-          setSlotPreview(1, e.target.files[0]);
-          handleOcrFiles([e.target.files[0]]);
+          handleOcrFiles([e.target.files[0]], 1);
           e.target.value = '';
         }
       });
 
       document.getElementById('slot2Input').addEventListener('change', (e) => {
         if (e.target.files && e.target.files[0]) {
-          setSlotPreview(2, e.target.files[0]);
-          handleOcrFiles([e.target.files[0]]);
+          handleOcrFiles([e.target.files[0]], 2);
           e.target.value = '';
         }
       });
@@ -1634,10 +1687,8 @@
       });
 
       modalPhotoInput.addEventListener('change', (e) => {
-        if (e.target.files && e.target.files.length >= 1) setSlotPreview(1, e.target.files[0]);
-        if (e.target.files && e.target.files.length >= 2) setSlotPreview(2, e.target.files[1]);
         if (e.target.files && e.target.files.length > 0) {
-          handleOcrFiles(e.target.files);
+          handleOcrFiles(e.target.files, 1);
           e.target.value = '';
         }
       });
