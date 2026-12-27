@@ -1,0 +1,1845 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>장애인 활동 지원 메모 관리</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <style>
+    body {
+      font-family: "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      background-color: #f4f7f6;
+      color: #1e293b;
+    }
+    .calendar-cell {
+      min-height: 82px;
+      transition: all 0.15s ease;
+    }
+    @media (max-width: 640px) {
+      .calendar-cell {
+        min-height: 62px;
+        padding: 4px;
+      }
+    }
+    .calendar-cell:hover {
+      background-color: #f0fdfa;
+    }
+    .calendar-cell.selected {
+      background-color: #ccfbf1;
+      border-color: #0d9488;
+      box-shadow: inset 0 0 0 1px #0d9488;
+    }
+    .modal-backdrop {
+      background-color: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(2px);
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 999px;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: white; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <i data-lucide="calendar-heart" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-bold text-slate-800 truncate">활동 지원 메모 관리</h1>
+          <p class="text-[11px] sm:text-xs text-slate-500 truncate">일일 3건 기록 · 달력 및 시간순 관리</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="btnExportCsv" title="CSV 내보내기" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          CSV
+        </button>
+        <button id="btnBackupOpen" title="백업 및 복원" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
+          <i data-lucide="database" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">백업</span>
+        </button>
+        <button id="btnPasteHeader" type="button" title="Google Keep에서 복사한 글자 붙여넣어 자동 입력" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 active:scale-[0.98] transition">
+          <i data-lucide="clipboard-paste" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Keep 붙여넣기</span>
+          <span class="sm:hidden">붙여넣기</span>
+        </button>
+        <button id="btnPhotoUploadHeader" type="button" title="사진에서 글자 자동 인식해 등록" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-teal-700 bg-teal-50 border border-teal-200 hover:bg-teal-100 active:scale-[0.98] transition">
+          <i data-lucide="camera" class="w-4 h-4"></i>
+          <span>사진 2장 등록</span>
+        </button>
+        <input id="headerPhotoInput" type="file" accept="image/*" multiple class="hidden" />
+        <button id="btnNewMemo" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 active:scale-[0.98] transition shadow-sm">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          새 메모
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-4 py-4 space-y-4">
+
+    <!-- Month Navigation & Quick KPIs -->
+    <section class="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+      <div class="flex items-center justify-between md:justify-start gap-2">
+        <div class="flex items-center gap-1">
+          <button id="btnPrevMonth" class="p-2 rounded-lg hover:bg-slate-100 text-slate-600 transition" aria-label="이전 달">
+            <i data-lucide="chevron-left" class="w-5 h-5"></i>
+          </button>
+          <h2 id="currentMonthLabel" class="text-lg sm:text-xl font-bold text-slate-800 min-w-[130px] text-center">2026년 12월</h2>
+          <button id="btnNextMonth" class="p-2 rounded-lg hover:bg-slate-100 text-slate-600 transition" aria-label="다음 달">
+            <i data-lucide="chevron-right" class="w-5 h-5"></i>
+          </button>
+        </div>
+        <button id="btnGoToday" class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 transition">오늘</button>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 w-full md:w-auto">
+        <div class="bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+          <p class="text-[11px] text-slate-500">이번 달 메모</p>
+          <p id="kpiCount" class="text-sm sm:text-base font-bold text-slate-800">0건</p>
+        </div>
+        <div class="bg-teal-50 rounded-xl px-3 py-2 border border-teal-100">
+          <p class="text-[11px] text-teal-700">총 지원시간</p>
+          <p id="kpiTotalTime" class="text-sm sm:text-base font-bold text-teal-900">0시간 0분</p>
+        </div>
+        <div class="bg-amber-50 rounded-xl px-3 py-2 border border-amber-100">
+          <p class="text-[11px] text-amber-700">월 결제금액</p>
+          <p id="kpiAmount" class="text-sm sm:text-base font-bold text-amber-900">0원</p>
+        </div>
+        <div class="bg-indigo-50 rounded-xl px-3 py-2 border border-indigo-100">
+          <p class="text-[11px] text-indigo-700">최근 잔액</p>
+          <p id="kpiBalance" class="text-sm sm:text-base font-bold text-indigo-900 truncate">-</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Layout: Calendar + Daily Timeline -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+      <!-- Left: Monthly Calendar + Chart -->
+      <div class="lg:col-span-7 space-y-4">
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <i data-lucide="calendar-days" class="w-4 h-4 text-teal-600"></i>
+              <h3 class="text-sm font-bold text-slate-800">월간 달력</h3>
+            </div>
+            <div class="flex items-center gap-2 text-[11px] text-slate-500">
+              <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-teal-500"></span>3건 완료</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span>1~2건</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-7 text-center text-[11px] font-semibold bg-slate-50 border-b border-slate-200">
+            <div class="py-2 text-rose-500">일</div>
+            <div class="py-2 text-slate-600">월</div>
+            <div class="py-2 text-slate-600">화</div>
+            <div class="py-2 text-slate-600">수</div>
+            <div class="py-2 text-slate-600">목</div>
+            <div class="py-2 text-slate-600">금</div>
+            <div class="py-2 text-blue-500">토</div>
+          </div>
+          <div id="calendarGrid" class="grid grid-cols-7 divide-x divide-y divide-slate-100"></div>
+        </section>
+
+        <!-- Monthly Category Breakdown Chart -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+              <i data-lucide="bar-chart-3" class="w-4 h-4 text-teal-600"></i>
+              <h3 class="text-sm font-bold text-slate-800">이번 달 활동 유형별 시간</h3>
+            </div>
+            <span id="chartSubtitle" class="text-xs text-slate-500">사회 · 신체 · 가사</span>
+          </div>
+          <div class="relative h-48 w-full">
+            <canvas id="typeChart"></canvas>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right: Timeline / Memo List -->
+      <div class="lg:col-span-5 space-y-3">
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-3.5 border-b border-slate-100 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <i data-lucide="clock" class="w-4 h-4 text-teal-600"></i>
+                <h3 id="listTitle" class="text-sm font-bold text-slate-800">전체 메모 (시간순)</h3>
+              </div>
+              <button id="btnClearDateFilter" class="hidden text-xs font-medium text-teal-700 hover:underline">월 전체 보기</button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <div class="relative flex-1">
+                <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input id="searchInput" type="text" placeholder="이용자, 승인번호, 메모 검색..." class="w-full pl-8 pr-3 py-1.5 text-xs sm:text-sm rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+              </div>
+              <select id="sortOrder" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 text-slate-700 focus:outline-none focus:border-teal-500">
+                <option value="asc">시간순 ↑</option>
+                <option value="desc">최신순 ↓</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- List Actions -->
+          <div class="px-3.5 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-xs">
+            <span id="dailyGoalText" class="text-slate-600">선택된 날짜 기록</span>
+            <button id="btnCopyMonthKeep" class="inline-flex items-center gap-1 text-teal-700 hover:text-teal-800 font-medium">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              Google Keep용 전체 복사
+            </button>
+          </div>
+
+          <!-- Cards -->
+          <div id="memoList" class="p-3 space-y-2.5 max-h-[600px] overflow-y-auto"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- Create / Edit Memo Modal -->
+  <div id="memoModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 modal-backdrop">
+    <div class="bg-white w-full max-w-lg rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 id="modalTitle" class="text-base font-bold text-slate-800">새 활동 지원 메모</h3>
+        <button id="btnCloseModal" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="memoForm" class="p-4 sm:p-5 overflow-y-auto space-y-4">
+        <input type="hidden" id="editId" />
+
+        <!-- Google Keep Text Paste Auto-fill Box -->
+        <div class="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <div class="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <i data-lucide="clipboard-paste" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <p class="text-xs font-bold text-slate-800">Google Keep · 라이브 텍스트 붙여넣기 (정확도 최고)</p>
+                <p class="text-[11px] text-slate-500">복사한 글자를 넣으면 시간·금액·잔액이 바로 자동 입력됩니다.</p>
+              </div>
+            </div>
+            <a href="https://keep.google.com/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-amber-800 bg-white border border-amber-200 hover:bg-amber-100 transition shrink-0">
+              <i data-lucide="external-link" class="w-3 h-3"></i>
+              Keep 열기
+            </a>
+          </div>
+          <textarea id="keepPasteInput" rows="3" placeholder="예:&#10;시작시간: 12월26일 21:59&#10;종료시간: 12월27일 05:57&#10;사회활동지원: 1시간 12분 / 신체활동지원: 4시간 30분 / 가사활동지원: 2시간 15분&#10;잔액: 4,278,790원(247시..." class="w-full px-2.5 py-2 text-xs rounded-lg border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-amber-400/40 focus:border-amber-400"></textarea>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span id="pasteStatusText" class="text-[11px] text-amber-900/80">붙여넣기 하면 자동으로 분석합니다.</span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="btnClearPaste" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 transition">비우기</button>
+              <button type="button" id="btnApplyPaste" class="inline-flex items-center gap-1 px-3 py-1 rounded-md text-[11px] font-semibold text-white bg-amber-600 hover:bg-amber-700 transition">
+                <i data-lucide="sparkles" class="w-3 h-3"></i>
+                자동 채우기
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Photo 2-Slot OCR Upload Box -->
+        <div id="ocrDropZone" class="rounded-xl border-2 border-dashed border-teal-200 bg-teal-50/40 p-3 space-y-2.5 transition">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center shrink-0">
+                <i data-lucide="images" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <p class="text-xs font-bold text-slate-800">사진 2장 AI 자동 작성</p>
+                  <span id="aiModeBadge" class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-600">기본 OCR</span>
+                </div>
+                <p class="text-[11px] text-slate-500">Gemini AI 키를 등록하면 Keep처럼 화면 사진도 정확하게 인식합니다.</p>
+              </div>
+            </div>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 transition cursor-pointer shrink-0">
+              <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+              2장 한 번에 선택
+              <input id="modalPhotoInput" type="file" accept="image/*" multiple class="hidden" />
+            </label>
+          </div>
+
+          <details id="aiKeyDetails" class="rounded-lg bg-white border border-teal-100 px-2.5 py-1.5">
+            <summary class="text-[11px] font-semibold text-teal-700 cursor-pointer flex items-center justify-between">
+              <span>AI 사진 인식 설정 (Gemini API 키)</span>
+              <span class="text-[10px] text-slate-400 font-normal">클릭하여 설정</span>
+            </summary>
+            <div class="pt-2 space-y-1.5">
+              <div class="flex gap-1.5">
+                <input id="geminiApiKeyInput" type="password" placeholder="AIza... (Google AI Studio 키 입력)" class="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-teal-500" />
+                <button type="button" id="btnSaveAiKey" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 transition shrink-0">저장</button>
+                <button type="button" id="btnClearAiKey" class="px-2 py-1.5 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition shrink-0">삭제</button>
+              </div>
+              <p class="text-[10px] text-slate-500 leading-snug">키는 이 브라우저에만 저장됩니다. 무료 키 발급: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="text-teal-700 underline">Google AI Studio</a></p>
+            </div>
+          </details>
+
+          <div class="grid grid-cols-2 gap-2">
+            <label class="rounded-lg border border-teal-200 bg-white p-2 flex flex-col items-center justify-center gap-1 cursor-pointer hover:bg-teal-50 transition text-center min-h-[76px]">
+              <img id="slot1Preview" class="hidden w-full h-16 object-cover rounded-md border border-slate-200" alt="사진 1 미리보기" />
+              <span id="slot1Placeholder" class="text-[11px] font-semibold text-teal-700">사진 1 선택<br><span class="text-[10px] font-normal text-slate-500">잔액 · 시작/종료</span></span>
+              <input id="slot1Input" type="file" accept="image/*" class="hidden" />
+            </label>
+            <label class="rounded-lg border border-teal-200 bg-white p-2 flex flex-col items-center justify-center gap-1 cursor-pointer hover:bg-teal-50 transition text-center min-h-[76px]">
+              <img id="slot2Preview" class="hidden w-full h-16 object-cover rounded-md border border-slate-200" alt="사진 2 미리보기" />
+              <span id="slot2Placeholder" class="text-[11px] font-semibold text-teal-700">사진 2 선택<br><span class="text-[10px] font-normal text-slate-500">사회 · 신체 · 가사</span></span>
+              <input id="slot2Input" type="file" accept="image/*" class="hidden" />
+            </label>
+          </div>
+
+          <div id="ocrThumbs" class="hidden flex gap-2 overflow-x-auto pb-1"></div>
+
+          <div id="ocrProgressWrap" class="hidden space-y-1">
+            <div class="flex items-center justify-between text-[11px]">
+              <span id="ocrStatusText" class="font-medium text-teal-800">사진 글자 인식 준비 중...</span>
+              <span id="ocrPctText" class="font-bold text-teal-700">0%</span>
+            </div>
+            <div class="w-full h-1.5 bg-teal-100 rounded-full overflow-hidden">
+              <div id="ocrProgressBar" class="h-full bg-teal-600 rounded-full transition-all duration-150" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <details id="ocrRawDetails" class="hidden">
+            <summary class="text-[11px] font-medium text-teal-700 cursor-pointer hover:underline">추출된 원문 확인 / 복사</summary>
+            <textarea id="ocrRawText" rows="4" readonly class="mt-1.5 w-full px-2.5 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 bg-white text-slate-700"></textarea>
+          </details>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">이용자</label>
+            <input id="fUser" type="text" required value="백현기" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">기관명</label>
+            <input id="fOrg" type="text" value="경기도지적장애인복..." class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">시작 일시</label>
+            <input id="fStart" type="datetime-local" required class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">종료 일시</label>
+            <input id="fEnd" type="datetime-local" required class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+        </div>
+
+        <div class="bg-teal-50/70 rounded-xl p-3 border border-teal-100 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-teal-900">활동 유형별 시간 입력</span>
+            <span id="liveSumText" class="text-xs font-bold text-teal-700">합계: 0시간 0분</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] text-slate-600 mb-1">사회활동지원</label>
+              <div class="flex items-center gap-1">
+                <input id="fSocialH" type="number" min="0" value="0" class="w-full px-2 py-1.5 text-sm rounded-md border border-slate-300 bg-white text-center" />
+                <span class="text-[11px] text-slate-500 shrink-0">시</span>
+                <input id="fSocialM" type="number" min="0" max="59" value="0" class="w-full px-2 py-1.5 text-sm rounded-md border border-slate-300 bg-white text-center" />
+                <span class="text-[11px] text-slate-500 shrink-0">분</span>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-600 mb-1">신체활동지원</label>
+              <div class="flex items-center gap-1">
+                <input id="fPhysicalH" type="number" min="0" value="0" class="w-full px-2 py-1.5 text-sm rounded-md border border-slate-300 bg-white text-center" />
+                <span class="text-[11px] text-slate-500 shrink-0">시</span>
+                <input id="fPhysicalM" type="number" min="0" max="59" value="0" class="w-full px-2 py-1.5 text-sm rounded-md border border-slate-300 bg-white text-center" />
+                <span class="text-[11px] text-slate-500 shrink-0">분</span>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-600 mb-1">가사활동지원</label>
+              <div class="flex items-center gap-1">
+                <input id="fHouseH" type="number" min="0" value="0" class="w-full px-2 py-1.5 text-sm rounded-md border border-slate-300 bg-white text-center" />
+                <span class="text-[11px] text-slate-500 shrink-0">시</span>
+                <input id="fHouseM" type="number" min="0" max="59" value="0" class="w-full px-2 py-1.5 text-sm rounded-md border border-slate-300 bg-white text-center" />
+                <span class="text-[11px] text-slate-500 shrink-0">분</span>
+              </div>
+            </div>
+          </div>
+          <p id="elapsedCompareText" class="text-[11px] text-slate-600"></p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">잔액 (원)</label>
+            <input id="fBalance" type="number" min="0" placeholder="예: 4278790" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">잔여시간 (표시용)</label>
+            <input id="fBalanceHours" type="text" placeholder="예: 247시..." class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">결제금액 (원)</label>
+            <input id="fAmount" type="number" min="0" placeholder="예: 129520" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">승인번호</label>
+            <input id="fApproval" type="text" placeholder="선택 입력" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">결제 상태</label>
+            <select id="fStatus" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500">
+              <option value="완료">결제 완료</option>
+              <option value="대기">결제 대기</option>
+              <option value="소급">소급 결제</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">특이사항 / 메모</label>
+          <textarea id="fNote" rows="2" placeholder="필요한 메모를 입력하세요 (선택)" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"></textarea>
+        </div>
+
+        <!-- Live Google Keep Preview -->
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-slate-700">Google Keep 저장 형식 미리보기</span>
+            <button type="button" id="btnCopyPreview" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 transition">
+              <i data-lucide="copy" class="w-3 h-3"></i>이 내용 복사
+            </button>
+          </div>
+          <pre id="keepLivePreview" class="text-[11px] font-mono text-slate-700 whitespace-pre-wrap leading-relaxed bg-white border border-slate-100 rounded-lg p-2.5"></pre>
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" id="btnCancelModal" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">취소</button>
+          <button type="submit" class="px-5 py-2 rounded-lg text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 transition shadow-sm">저장하기</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Backup / Restore Modal -->
+  <div id="backupModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white w-full max-w-md rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 class="text-base font-bold text-slate-800">데이터 백업 및 복원</h3>
+        <button id="btnCloseBackup" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">모든 메모는 이 브라우저의 로컬 저장소에 자동 저장됩니다. 기기를 바꾸거나 안전하게 보관하려면 JSON 파일로 백업해 두세요.</p>
+        <div class="grid grid-cols-1 gap-2">
+          <button id="btnDownloadJson" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 transition">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            JSON 백업 파일 저장
+          </button>
+          <label class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer">
+            <i data-lucide="upload" class="w-4 h-4"></i>
+            JSON 백업 파일 불러오기
+            <input id="inputRestoreJson" type="file" accept="application/json" class="hidden" />
+          </label>
+          <button id="btnExportCsvModal" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 transition">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+            이번 달 엑셀용(CSV) 다운로드
+          </button>
+        </div>
+        <div class="pt-3 border-t border-slate-100 flex justify-between items-center">
+          <span class="text-[11px] text-slate-400">저장된 전체 메모: <strong id="totalStoredCount">0</strong>건</span>
+          <button id="btnResetSample" class="text-xs text-rose-600 hover:underline font-medium">초기 예시 데이터 복구</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Modal -->
+  <div id="deleteModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white w-full max-w-xs rounded-2xl shadow-xl border border-slate-200 p-5 space-y-4 text-center">
+      <div class="w-11 h-11 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+        <i data-lucide="trash-2" class="w-5 h-5"></i>
+      </div>
+      <div>
+        <h4 class="text-sm font-bold text-slate-800">이 메모를 삭제할까요?</h4>
+        <p class="text-xs text-slate-500 mt-1">삭제한 메모는 복구할 수 없습니다.</p>
+      </div>
+      <div class="flex gap-2">
+        <button id="btnCancelDelete" class="flex-1 py-2 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition">취소</button>
+        <button id="btnConfirmDelete" class="flex-1 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition">삭제</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2">
+    <i data-lucide="check-circle-2" class="w-4 h-4 text-teal-400"></i>
+    <span id="toastMsg">완료되었습니다.</span>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'activity_support_memos_v1';
+
+    // Default initial records grounded from the user's extracted photos
+    const DEFAULT_MEMOS = [
+      {
+        id: 'seed-1',
+        user: '백현기',
+        org: '경기도지적장애인복...',
+        start: '2026-12-26T21:59',
+        end: '2026-12-27T05:57',
+        socialMin: 72,   // 1시간 12분
+        physicalMin: 270, // 4시간 30분
+        houseMin: 135,    // 2시간 15분
+        amount: 0,
+        balance: 4278790,
+        balanceHours: '247시...',
+        approval: '',
+        status: '대기',
+        note: '결제 대기 화면 (단말기 표시 07:58 / 입력 합계 7시간 57분)'
+      },
+      {
+        id: 'seed-2',
+        user: '백현기',
+        org: '경기도지적장애인복...',
+        start: '2026-12-26T06:35',
+        end: '2026-12-26T13:57',
+        socialMin: 0,
+        physicalMin: 442, // 제공시간 7시간 22분 (세부 유형 미기재)
+        houseMin: 0,
+        amount: 129520,
+        balance: 4416950,
+        balanceHours: '255시...',
+        approval: '500979041083',
+        status: '완료',
+        note: '결제 완료 화면 (제공시간 7시간 22분 / 결제시간 7시간 30분)'
+      }
+    ];
+
+    let memos = [];
+    let viewYear = 2026;
+    let viewMonth = 11; // 0-indexed: 11 = December
+    let selectedDate = null; // 'YYYY-MM-DD' or null for whole month
+    let pendingDeleteId = null;
+    let chartInstance = null;
+    let toastTimer = null;
+
+    function loadMemos() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch (e) {
+        console.warn('localStorage load failed:', e);
+      }
+      return JSON.parse(JSON.stringify(DEFAULT_MEMOS));
+    }
+
+    function saveMemos() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(memos));
+      } catch (e) {
+        console.warn('localStorage save failed:', e);
+      }
+    }
+
+    function pad(n) {
+      return String(n).padStart(2, '0');
+    }
+
+    function formatMin(totalMin) {
+      const m = Math.max(0, Math.round(Number(totalMin) || 0));
+      const h = Math.floor(m / 60);
+      const rem = m % 60;
+      if (h === 0) return `${rem}분`;
+      if (rem === 0) return `${h}시간`;
+      return `${h}시간 ${rem}분`;
+    }
+
+    function formatMoney(n) {
+      const val = Number(n) || 0;
+      return val.toLocaleString('ko-KR') + '원';
+    }
+
+    function getDayName(dateStr) {
+      const days = ['일', '월', '화', '수', '목', '금', '토'];
+      const [y, m, d] = dateStr.split('-').map(Number);
+      return days[new Date(y, m - 1, d).getDay()];
+    }
+
+    function getMemoTotalMin(item) {
+      return (Number(item.socialMin) || 0) + (Number(item.physicalMin) || 0) + (Number(item.houseMin) || 0);
+    }
+
+    function getMemoMonthKey(item) {
+      return (item.start || '').slice(0, 7); // 'YYYY-MM'
+    }
+
+    function getMemoDateKey(item) {
+      return (item.start || '').slice(0, 10); // 'YYYY-MM-DD'
+    }
+
+    function currentMonthKey() {
+      return `${viewYear}-${pad(viewMonth + 1)}`;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      document.getElementById('toastMsg').textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    async function copyText(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          showToast('클립보드에 복사되었습니다!');
+          return;
+        }
+      } catch (e) {}
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('클립보드에 복사되었습니다!');
+      } catch (err) {
+        showToast('복사에 실패했습니다.');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function formatMemoForKeep(item) {
+      const sDate = (item.start || '').slice(0, 10);
+      const sTime = (item.start || '').slice(11, 16);
+      const eDate = (item.end || '').slice(0, 10);
+      const eTime = (item.end || '').slice(11, 16);
+      const [, sm, sd] = sDate ? sDate.split('-').map(Number) : [0, 0, 0];
+      const [, em, ed] = eDate ? eDate.split('-').map(Number) : [0, 0, 0];
+
+      const balStr = item.balance > 0
+        ? `${formatMoney(item.balance)}${item.balanceHours ? '(' + item.balanceHours : ''}`
+        : '';
+
+      const lines = [];
+      if (balStr) lines.push(`잔액: ${balStr}`);
+      if (sDate) lines.push(`시작시간: ${sm}월${sd}일 ${sTime}`);
+      if (eDate) lines.push(`종료시간: ${em}월${ed}일 ${eTime}`);
+      lines.push('');
+      lines.push(`사회활동지원: ${formatMin(item.socialMin)}`);
+      lines.push(`신체활동지원: ${formatMin(item.physicalMin)}`);
+      lines.push(`가사활동지원: ${formatMin(item.houseMin)}`);
+      return lines.join('\n');
+    }
+
+    function getMonthMemos() {
+      const mk = currentMonthKey();
+      return memos.filter(m => getMemoMonthKey(m) === mk);
+    }
+
+    function renderKPIs(monthItems) {
+      document.getElementById('currentMonthLabel').textContent = `${viewYear}년 ${viewMonth + 1}월`;
+      document.getElementById('kpiCount').textContent = `${monthItems.length}건`;
+
+      const totalMin = monthItems.reduce((acc, m) => acc + getMemoTotalMin(m), 0);
+      document.getElementById('kpiTotalTime').textContent = formatMin(totalMin);
+
+      const totalAmt = monthItems.reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
+      document.getElementById('kpiAmount').textContent = formatMoney(totalAmt);
+
+      const withBalance = [...monthItems]
+        .filter(m => Number(m.balance) > 0)
+        .sort((a, b) => (b.end || b.start).localeCompare(a.end || a.start));
+      document.getElementById('kpiBalance').textContent = withBalance.length
+        ? formatMoney(withBalance[0].balance)
+        : '-';
+      document.getElementById('totalStoredCount').textContent = memos.length;
+    }
+
+    function renderCalendar(monthItems) {
+      const grid = document.getElementById('calendarGrid');
+      grid.innerHTML = '';
+
+      const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+      const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+      const today = new Date();
+      const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+
+      // Group memos by start date
+      const byDate = {};
+      monthItems.forEach(m => {
+        const dk = getMemoDateKey(m);
+        if (!byDate[dk]) byDate[dk] = [];
+        byDate[dk].push(m);
+      });
+
+      // Leading blanks
+      for (let i = 0; i < firstDay; i++) {
+        const blank = document.createElement('div');
+        blank.className = 'calendar-cell bg-slate-50/60';
+        grid.appendChild(blank);
+      }
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${viewYear}-${pad(viewMonth + 1)}-${pad(day)}`;
+        const dayOfWeek = new Date(viewYear, viewMonth, day).getDay();
+        const items = byDate[dateStr] || [];
+        const dayMin = items.reduce((s, x) => s + getMemoTotalMin(x), 0);
+
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'calendar-cell p-1.5 sm:p-2 text-left flex flex-col justify-between bg-white focus:outline-none relative';
+        if (selectedDate === dateStr) cell.classList.add('selected');
+
+        const isToday = dateStr === todayStr;
+        const numColor = dayOfWeek === 0 ? 'text-rose-500' : dayOfWeek === 6 ? 'text-blue-500' : 'text-slate-700';
+
+        let badgeHtml = '';
+        if (items.length > 0) {
+          const isComplete = items.length >= 3;
+          const badgeClass = isComplete
+            ? 'bg-teal-100 text-teal-800 border-teal-200'
+            : 'bg-amber-100 text-amber-800 border-amber-200';
+          badgeHtml = `
+            <div class="mt-1 space-y-0.5 w-full">
+              <div class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeClass}">
+                ${items.length}/3건
+              </div>
+              <div class="hidden sm:block text-[10px] text-slate-500 font-medium truncate">${formatMin(dayMin)}</div>
+            </div>
+          `;
+        }
+
+        cell.innerHTML = `
+          <div class="flex items-center justify-between w-full">
+            <span class="text-xs font-semibold ${isToday ? 'bg-teal-600 text-white w-5 h-5 rounded-full flex items-center justify-center' : numColor}">${day}</span>
+          </div>
+          ${badgeHtml}
+        `;
+
+        cell.addEventListener('click', () => {
+          selectedDate = selectedDate === dateStr ? null : dateStr;
+          renderAll();
+        });
+
+        grid.appendChild(cell);
+      }
+
+      // Trailing blanks to complete row
+      const totalCells = firstDay + daysInMonth;
+      const rem = (7 - (totalCells % 7)) % 7;
+      for (let i = 0; i < rem; i++) {
+        const blank = document.createElement('div');
+        blank.className = 'calendar-cell bg-slate-50/60';
+        grid.appendChild(blank);
+      }
+    }
+
+    function renderChart(monthItems) {
+      const social = monthItems.reduce((a, m) => a + (Number(m.socialMin) || 0), 0);
+      const physical = monthItems.reduce((a, m) => a + (Number(m.physicalMin) || 0), 0);
+      const house = monthItems.reduce((a, m) => a + (Number(m.houseMin) || 0), 0);
+
+      const dataHours = [
+        Number((social / 60).toFixed(2)),
+        Number((physical / 60).toFixed(2)),
+        Number((house / 60).toFixed(2))
+      ];
+
+      document.getElementById('chartSubtitle').textContent =
+        `사회 ${formatMin(social)} · 신체 ${formatMin(physical)} · 가사 ${formatMin(house)}`;
+
+      const ctx = document.getElementById('typeChart').getContext('2d');
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ['사회활동지원', '신체활동지원', '가사활동지원'],
+          datasets: [{
+            label: '지원 시간 (시간)',
+            data: dataHours,
+            backgroundColor: ['#0d9488', '#3b82f6', '#f59e0b'],
+            borderRadius: 8,
+            maxBarThickness: 48
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (c) => {
+                  const mins = [social, physical, house][c.dataIndex];
+                  return ` ${formatMin(mins)} (${c.parsed.y}시간)`;
+                }
+              }
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              grid: { color: '#f1f5f9' },
+              ticks: { font: { size: 11 }, callback: (v) => v + 'h' }
+            },
+            x: {
+              grid: { display: false },
+              ticks: { font: { size: 12, weight: 'bold' } }
+            }
+          }
+        }
+      });
+    }
+
+    function renderMemoList(monthItems) {
+      const container = document.getElementById('memoList');
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const sort = document.getElementById('sortOrder').value;
+
+      let list = selectedDate
+        ? monthItems.filter(m => getMemoDateKey(m) === selectedDate)
+        : [...monthItems];
+
+      if (q) {
+        list = list.filter(m =>
+          [m.user, m.org, m.approval, m.note, m.status].join(' ').toLowerCase().includes(q)
+        );
+      }
+
+      list.sort((a, b) => sort === 'asc'
+        ? (a.start || '').localeCompare(b.start || '')
+        : (b.start || '').localeCompare(a.start || '')
+      );
+
+      const listTitle = document.getElementById('listTitle');
+      const clearBtn = document.getElementById('btnClearDateFilter');
+      const goalText = document.getElementById('dailyGoalText');
+
+      if (selectedDate) {
+        const [, mm, dd] = selectedDate.split('-').map(Number);
+        listTitle.textContent = `${mm}월 ${dd}일 (${getDayName(selectedDate)}) 메모`;
+        clearBtn.classList.remove('hidden');
+        goalText.textContent = `일일 기록 ${list.length}/3건`;
+      } else {
+        listTitle.textContent = `${viewMonth + 1}월 전체 메모 (${sort === 'asc' ? '시간순' : '최신순'})`;
+        clearBtn.classList.add('hidden');
+        goalText.textContent = `이번 달 총 ${list.length}건 표시 중`;
+      }
+
+      if (list.length === 0) {
+        container.innerHTML = `
+          <div class="py-10 text-center text-slate-400 space-y-2">
+            <i data-lucide="file-plus-2" class="w-8 h-8 mx-auto opacity-50"></i>
+            <p class="text-sm font-medium text-slate-500">등록된 메모가 없습니다.</p>
+            <button type="button" id="btnEmptyAdd" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 transition">
+              이 날짜에 새 메모 추가
+            </button>
+          </div>
+        `;
+        const emptyAdd = document.getElementById('btnEmptyAdd');
+        if (emptyAdd) emptyAdd.addEventListener('click', () => openModal(null, selectedDate));
+        lucide.createIcons();
+        return;
+      }
+
+      container.innerHTML = list.map(m => {
+        const sDate = m.start.slice(0, 10);
+        const sTime = m.start.slice(11, 16);
+        const eDate = m.end.slice(0, 10);
+        const eTime = m.end.slice(11, 16);
+        const [, sm, sd] = sDate.split('-').map(Number);
+        const [, em, ed] = eDate.split('-').map(Number);
+        const total = getMemoTotalMin(m);
+
+        const statusStyle = m.status === '완료'
+          ? 'bg-emerald-100 text-emerald-800'
+          : m.status === '소급'
+            ? 'bg-purple-100 text-purple-800'
+            : 'bg-amber-100 text-amber-800';
+
+        return `
+          <article class="rounded-xl border border-slate-200 p-3.5 bg-white hover:border-teal-300 transition shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <div class="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-bold text-slate-800">${sm}/${sd}(${getDayName(sDate)}) ${sTime}</span>
+                  <span class="text-slate-400 text-xs">→</span>
+                  <span class="text-xs font-bold text-slate-800">${em}/${ed}(${getDayName(eDate)}) ${eTime}</span>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(m.user)} · ${escapeHtml(m.org || '')}</p>
+              </div>
+              <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${statusStyle}">${escapeHtml(m.status)}</span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5 text-center my-2 bg-slate-50 rounded-lg p-2 border border-slate-100">
+              <div>
+                <p class="text-[10px] text-slate-500">사회</p>
+                <p class="text-xs font-bold text-teal-700">${formatMin(m.socialMin)}</p>
+              </div>
+              <div class="border-x border-slate-200">
+                <p class="text-[10px] text-slate-500">신체</p>
+                <p class="text-xs font-bold text-blue-700">${formatMin(m.physicalMin)}</p>
+              </div>
+              <div>
+                <p class="text-[10px] text-slate-500">가사</p>
+                <p class="text-xs font-bold text-amber-700">${formatMin(m.houseMin)}</p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700 mb-2">
+              <span><strong>총</strong> ${formatMin(total)}</span>
+              ${m.amount > 0 ? `<span><strong>결제</strong> ${formatMoney(m.amount)}</span>` : ''}
+              ${m.balance > 0 ? `<span><strong>잔액</strong> ${formatMoney(m.balance)}${m.balanceHours ? ' (' + escapeHtml(m.balanceHours) + ')' : ''}</span>` : ''}
+            </div>
+
+            ${m.approval ? `<p class="text-[11px] text-slate-500 mb-1">승인번호: <span class="font-mono text-slate-700">${escapeHtml(m.approval)}</span></p>` : ''}
+            ${m.note ? `<p class="text-[11px] text-slate-600 bg-slate-50 rounded-md px-2.5 py-1.5 mb-2.5">${escapeHtml(m.note)}</p>` : ''}
+
+            <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-100">
+              <button data-action="copy" data-id="${m.id}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 transition">
+                <i data-lucide="copy" class="w-3 h-3"></i>Keep 복사
+              </button>
+              <button data-action="edit" data-id="${m.id}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+                <i data-lucide="pencil" class="w-3 h-3"></i>수정
+              </button>
+              <button data-action="delete" data-id="${m.id}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 transition">
+                <i data-lucide="trash-2" class="w-3 h-3"></i>삭제
+              </button>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderAll() {
+      const monthItems = getMonthMemos();
+      renderKPIs(monthItems);
+      renderCalendar(monthItems);
+      renderChart(monthItems);
+      renderMemoList(monthItems);
+      lucide.createIcons();
+    }
+
+    // Modal live calculation
+    function updateLiveSum() {
+      const sh = Number(document.getElementById('fSocialH').value) || 0;
+      const sm = Number(document.getElementById('fSocialM').value) || 0;
+      const ph = Number(document.getElementById('fPhysicalH').value) || 0;
+      const pm = Number(document.getElementById('fPhysicalM').value) || 0;
+      const hh = Number(document.getElementById('fHouseH').value) || 0;
+      const hm = Number(document.getElementById('fHouseM').value) || 0;
+      const sumMin = (sh + ph + hh) * 60 + sm + pm + hm;
+      document.getElementById('liveSumText').textContent = `합계: ${formatMin(sumMin)}`;
+
+      const startVal = document.getElementById('fStart').value;
+      const endVal = document.getElementById('fEnd').value;
+      const cmpEl = document.getElementById('elapsedCompareText');
+      if (startVal && endVal) {
+        const diffMin = Math.round((new Date(endVal) - new Date(startVal)) / 60000);
+        if (diffMin >= 0) {
+          cmpEl.textContent = diffMin === sumMin
+            ? `시작~종료 경과시간(${formatMin(diffMin)})과 일치합니다.`
+            : `시작~종료 경과시간: ${formatMin(diffMin)} (입력 합계와 ${Math.abs(diffMin - sumMin)}분 차이)`;
+          cmpEl.className = diffMin === sumMin ? 'text-[11px] text-teal-700 font-medium' : 'text-[11px] text-amber-700 font-medium';
+        } else {
+          cmpEl.textContent = '종료 시간이 시작 시간보다 빠릅니다.';
+          cmpEl.className = 'text-[11px] text-rose-600 font-medium';
+        }
+      } else {
+        cmpEl.textContent = '';
+      }
+
+      const previewEl = document.getElementById('keepLivePreview');
+      if (previewEl) {
+        const tempItem = {
+          start: startVal,
+          end: endVal,
+          socialMin: sh * 60 + sm,
+          physicalMin: ph * 60 + pm,
+          houseMin: hh * 60 + hm,
+          balance: Number(document.getElementById('fBalance').value) || 0,
+          balanceHours: document.getElementById('fBalanceHours').value.trim()
+        };
+        previewEl.textContent = formatMemoForKeep(tempItem);
+      }
+    }
+
+    function openModal(item = null, presetDate = null) {
+      const modal = document.getElementById('memoModal');
+      document.getElementById('memoForm').reset();
+      resetOcrUI();
+
+      if (item) {
+        document.getElementById('modalTitle').textContent = '활동 지원 메모 수정';
+        document.getElementById('editId').value = item.id;
+        document.getElementById('fUser').value = item.user || '';
+        document.getElementById('fOrg').value = item.org || '';
+        document.getElementById('fStart').value = item.start || '';
+        document.getElementById('fEnd').value = item.end || '';
+        document.getElementById('fSocialH').value = Math.floor((item.socialMin || 0) / 60);
+        document.getElementById('fSocialM').value = (item.socialMin || 0) % 60;
+        document.getElementById('fPhysicalH').value = Math.floor((item.physicalMin || 0) / 60);
+        document.getElementById('fPhysicalM').value = (item.physicalMin || 0) % 60;
+        document.getElementById('fHouseH').value = Math.floor((item.houseMin || 0) / 60);
+        document.getElementById('fHouseM').value = (item.houseMin || 0) % 60;
+        document.getElementById('fBalance').value = item.balance || '';
+        document.getElementById('fBalanceHours').value = item.balanceHours || '';
+        document.getElementById('fAmount').value = item.amount || '';
+        document.getElementById('fApproval').value = item.approval || '';
+        document.getElementById('fStatus').value = item.status || '완료';
+        document.getElementById('fNote').value = item.note || '';
+      } else {
+        document.getElementById('modalTitle').textContent = '새 활동 지원 메모';
+        document.getElementById('editId').value = '';
+        const dStr = presetDate || selectedDate || `${viewYear}-${pad(viewMonth + 1)}-${pad(Math.min(27, new Date(viewYear, viewMonth + 1, 0).getDate()))}`;
+        document.getElementById('fUser').value = '백현기';
+        document.getElementById('fOrg').value = '경기도지적장애인복...';
+        document.getElementById('fStart').value = `${dStr}T09:00`;
+        document.getElementById('fEnd').value = `${dStr}T12:00`;
+        document.getElementById('fSocialH').value = 0;
+        document.getElementById('fSocialM').value = 0;
+        document.getElementById('fPhysicalH').value = 3;
+        document.getElementById('fPhysicalM').value = 0;
+        document.getElementById('fHouseH').value = 0;
+        document.getElementById('fHouseM').value = 0;
+        document.getElementById('fStatus').value = '완료';
+      }
+
+      updateLiveSum();
+      modal.classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('memoModal').classList.add('hidden');
+    }
+
+    function exportCsv() {
+      const items = [...getMonthMemos()].sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+      const header = ['시작일시', '종료일시', '이용자', '기관명', '사회활동(분)', '신체활동(분)', '가사활동(분)', '총시간(분)', '결제금액', '잔액', '잔여시간', '승인번호', '상태', '메모'];
+      const rows = items.map(m => [
+        m.start.replace('T', ' '),
+        m.end.replace('T', ' '),
+        m.user, m.org,
+        m.socialMin, m.physicalMin, m.houseMin,
+        getMemoTotalMin(m),
+        m.amount || 0,
+        m.balance || 0,
+        m.balanceHours || '',
+        m.approval || '',
+        m.status || '',
+        (m.note || '').replace(/"/g, '""')
+      ].map(v => `"${v}"`).join(','));
+
+      const csv = '\uFEFF' + [header.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `활동지원메모_${currentMonthKey()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('CSV 파일이 다운로드되었습니다.');
+    }
+
+    function downloadJson() {
+      const blob = new Blob([JSON.stringify(memos, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `활동지원메모_백업_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('JSON 백업 파일이 저장되었습니다.');
+    }
+
+    // Photo OCR Helpers
+    let uploadedOcrUrls = [];
+
+    function resetOcrUI() {
+      uploadedOcrUrls.forEach(u => URL.revokeObjectURL(u));
+      uploadedOcrUrls = [];
+      const thumbs = document.getElementById('ocrThumbs');
+      thumbs.innerHTML = '';
+      thumbs.classList.add('hidden');
+      document.getElementById('ocrProgressWrap').classList.add('hidden');
+      document.getElementById('ocrProgressBar').style.width = '0%';
+      document.getElementById('ocrPctText').textContent = '0%';
+      document.getElementById('ocrRawDetails').classList.add('hidden');
+      document.getElementById('ocrRawDetails').open = false;
+      document.getElementById('ocrRawText').value = '';
+      const pasteEl = document.getElementById('keepPasteInput');
+      if (pasteEl) pasteEl.value = '';
+      const psEl = document.getElementById('pasteStatusText');
+      if (psEl) psEl.textContent = '붙여넣기 하면 자동으로 분석합니다.';
+      [1, 2].forEach(n => {
+        const p = document.getElementById(`slot${n}Preview`);
+        const ph = document.getElementById(`slot${n}Placeholder`);
+        if (p) { p.src = ''; p.classList.add('hidden'); }
+        if (ph) ph.classList.remove('hidden');
+      });
+    }
+
+    function parseOcrTextToFields(raw) {
+      const text = raw.replace(/\r/g, '');
+      const result = {};
+
+      // 기관명
+      const orgMatch = text.match(/기관명\s*[:：]?\s*([^\n]+)/);
+      if (orgMatch && orgMatch[1].trim()) result.org = orgMatch[1].trim().slice(0, 30);
+
+      // 이용자
+      const userMatch = text.match(/이용자\s*[:：]?\s*([가-힣]{2,5})/);
+      if (userMatch) result.user = userMatch[1].trim();
+
+      // 승인번호 (10~14자리 숫자)
+      const approvalMatch = text.match(/승인번호\s*[:：]?\s*(\d{8,15})/);
+      if (approvalMatch) result.approval = approvalMatch[1];
+
+      // 결제금액
+      const amtMatch = text.match(/결제금액\s*[:：]?\s*([\d,]+)\s*원/);
+      if (amtMatch) result.amount = Number(amtMatch[1].replace(/,/g, '')) || 0;
+
+      // 잔액 & 잔여시간
+      const balMatch = text.match(/잔액\s*[:：]?\s*([\d,]+)\s*원(?:\s*\(([^\)\n]*))?/);
+      if (balMatch) {
+        result.balance = Number(balMatch[1].replace(/,/g, '')) || 0;
+        if (balMatch[2]) result.balanceHours = balMatch[2].replace(/\)$/, '').trim();
+      }
+
+      // 시작시간 / 종료시간 (예: 12월26일 21:59)
+      const year = viewYear || new Date().getFullYear();
+      const startMatch = text.match(/시작시간\s*[:：]?\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*(\d{1,2})\s*[:;：.]\s*(\d{2})/);
+      if (startMatch) {
+        result.start = `${year}-${pad(startMatch[1])}-${pad(startMatch[2])}T${pad(startMatch[3])}:${pad(startMatch[4])}`;
+      }
+      const endMatch = text.match(/종료시간\s*[:：]?\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*(\d{1,2})\s*[:;：.]\s*(\d{2})/);
+      if (endMatch) {
+        result.end = `${year}-${pad(endMatch[1])}-${pad(endMatch[2])}T${pad(endMatch[3])}:${pad(endMatch[4])}`;
+      }
+
+      // 사회/신체/가사 활동지원 시간
+      function parseCategory(label) {
+        const re = new RegExp(label + '[^\n\d]*(\d{1,2})\s*(?:시간|시)\s*(\d{1,2})\s*분');
+        const m = text.match(re);
+        if (m) return { h: Number(m[1]) || 0, m: Number(m[2]) || 0 };
+        const reMin = new RegExp(label + '[^\n\d]*(\d{1,2})\s*분');
+        const m2 = text.match(reMin);
+        if (m2) return { h: 0, m: Number(m2[1]) || 0 };
+        return null;
+      }
+      const soc = parseCategory('사회활동지원');
+      const phy = parseCategory('신체활동지원');
+      const hou = parseCategory('가사활동지원');
+      if (soc) result.social = soc;
+      if (phy) result.physical = phy;
+      if (hou) result.house = hou;
+
+      // 상태
+      if (text.includes('결제가 완료')) result.status = '완료';
+      else if (text.includes('5분 안에') || text.includes('미완료시')) result.status = '대기';
+      else if (text.includes('소급')) result.status = '소급';
+
+      return result;
+    }
+
+    function applyParsedToForm(parsed) {
+      let applied = 0;
+      if (parsed.user) { document.getElementById('fUser').value = parsed.user; applied++; }
+      if (parsed.org) { document.getElementById('fOrg').value = parsed.org; applied++; }
+      if (parsed.start) { document.getElementById('fStart').value = parsed.start; applied++; }
+      if (parsed.end) { document.getElementById('fEnd').value = parsed.end; applied++; }
+      if (parsed.social) {
+        document.getElementById('fSocialH').value = parsed.social.h;
+        document.getElementById('fSocialM').value = parsed.social.m;
+        applied++;
+      }
+      if (parsed.physical) {
+        document.getElementById('fPhysicalH').value = parsed.physical.h;
+        document.getElementById('fPhysicalM').value = parsed.physical.m;
+        applied++;
+      }
+      if (parsed.house) {
+        document.getElementById('fHouseH').value = parsed.house.h;
+        document.getElementById('fHouseM').value = parsed.house.m;
+        applied++;
+      }
+      if (parsed.balance > 0) { document.getElementById('fBalance').value = parsed.balance; applied++; }
+      if (parsed.balanceHours) { document.getElementById('fBalanceHours').value = parsed.balanceHours; applied++; }
+      if (parsed.amount > 0) { document.getElementById('fAmount').value = parsed.amount; applied++; }
+      if (parsed.approval) { document.getElementById('fApproval').value = parsed.approval; applied++; }
+      if (parsed.status) { document.getElementById('fStatus').value = parsed.status; applied++; }
+      updateLiveSum();
+      return applied;
+    }
+
+    function preprocessImageForOcr(file) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          try {
+            const scale = img.width < 1200 ? 1.5 : 1;
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const d = imgData.data;
+            // Grayscale + contrast boost for phone screen captures
+            const contrast = 1.45;
+            for (let i = 0; i < d.length; i += 4) {
+              let gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              gray = (gray - 128) * contrast + 128;
+              gray = Math.max(0, Math.min(255, gray));
+              d[i] = d[i + 1] = d[i + 2] = gray;
+            }
+            ctx.putImageData(imgData, 0, 0);
+            URL.revokeObjectURL(url);
+            resolve(canvas);
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            resolve(file);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve(file);
+        };
+        img.src = url;
+      });
+    }
+
+    const AI_KEY_STORAGE = 'activity_support_gemini_key_v1';
+
+    function getGeminiKey() {
+      try { return localStorage.getItem(AI_KEY_STORAGE) || ''; } catch (e) { return ''; }
+    }
+
+    function setGeminiKey(key) {
+      try {
+        if (key) localStorage.setItem(AI_KEY_STORAGE, key.trim());
+        else localStorage.removeItem(AI_KEY_STORAGE);
+      } catch (e) {}
+      updateAiBadge();
+    }
+
+    function updateAiBadge() {
+      const badge = document.getElementById('aiModeBadge');
+      const input = document.getElementById('geminiApiKeyInput');
+      const key = getGeminiKey();
+      if (input && !input.value && key) input.value = key;
+      if (!badge) return;
+      if (key) {
+        badge.textContent = 'Gemini AI ON';
+        badge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+      } else {
+        badge.textContent = '기본 OCR';
+        badge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-600';
+      }
+    }
+
+    // 아이폰 대용량/HEIC 사진도 빠르게 전송되도록 JPEG로 리사이즈·압축
+    function fileToBase64Part(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          try {
+            const maxDim = 1400;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const ratio = Math.min(maxDim / w, maxDim / h);
+              w = Math.round(w * ratio);
+              h = Math.round(h * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            URL.revokeObjectURL(url);
+            resolve({ inline_data: { mime_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            // Fallback raw FileReader
+            const reader = new FileReader();
+            reader.onload = () => {
+              const raw = String(reader.result || '');
+              resolve({ inline_data: { mime_type: file.type || 'image/jpeg', data: raw.includes(',') ? raw.split(',')[1] : raw } });
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          const reader = new FileReader();
+          reader.onload = () => {
+            const raw = String(reader.result || '');
+            resolve({ inline_data: { mime_type: file.type || 'image/jpeg', data: raw.includes(',') ? raw.split(',')[1] : raw } });
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        };
+        img.src = url;
+      });
+    }
+
+    async function analyzePhotosWithGemini(files, apiKey) {
+      const year = viewYear || new Date().getFullYear();
+      const imageParts = await Promise.all(files.map(fileToBase64Part));
+      const promptText = `첨부된 장애인 활동 지원 단말기 사진들에서 정보를 정확히 읽어 아래 JSON 형식으로만 응답하세요.
+없는 항목은 null 또는 0/빈 문자열로 두세요. 마크다운 설명 없이 순수 JSON만 출력하세요.
+연도 기본값: ${year}
+{
+  "user": "이용자 이름",
+  "org": "기관명 (화면 그대로)",
+  "start": "YYYY-MM-DDTHH:mm (시작시간)",
+  "end": "YYYY-MM-DDTHH:mm (종료시간)",
+  "socialH": 숫자(사회활동지원 시),
+  "socialM": 숫자(사회활동지원 분),
+  "physicalH": 숫자(신체활동지원 시),
+  "physicalM": 숫자(신체활동지원 분),
+  "houseH": 숫자(가사활동지원 시),
+  "houseM": 숫자(가사활동지원 분),
+  "balance": 숫자(잔액 원 단위 쉼표 제외),
+  "balanceHours": "잔액 괄호 안 잔여시간 표기 예: 247시...",
+  "amount": 숫자(결제금액 원 단위 쉼표 제외),
+  "approval": "승인번호",
+  "status": "완료" 또는 "대기" 또는 "소급",
+  "rawText": "모든 사진에서 읽은 주요 텍스트 요약"
+}`;
+
+      const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+      let lastErr = null;
+      for (const model of models) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 30000);
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: promptText }, ...imageParts] }],
+              generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+            })
+          });
+          clearTimeout(timer);
+
+          if (!res.ok) {
+            const errText = await res.text();
+            if (res.status === 429) {
+              throw new Error('무료 호출 한도 초과(429) — 1분 뒤 다시 시도해 주세요.');
+            }
+            if (res.status === 400 || res.status === 403) {
+              throw new Error(`API 키 오류(${res.status}) — 키를 다시 확인해 주세요.`);
+            }
+            throw new Error(`${model} 오류(${res.status}): ${errText.slice(0, 80)}`);
+          }
+
+          const data = await res.json();
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const jsonMatch = text.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) throw new Error('AI 응답 형식을 읽지 못했습니다.');
+          return JSON.parse(jsonMatch[0]);
+        } catch (err) {
+          lastErr = err;
+          if (err && (String(err.message).includes('API 키 오류') || String(err.message).includes('429'))) {
+            throw err;
+          }
+        }
+      }
+      throw lastErr || new Error('네트워크 또는 시간 초과 오류');
+    }
+
+    async function handleOcrFiles(fileList) {
+      const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
+      if (files.length === 0) {
+        showToast('이미지 파일을 선택해 주세요.');
+        return;
+      }
+
+      // Open modal if closed
+      if (document.getElementById('memoModal').classList.contains('hidden')) {
+        openModal();
+      }
+
+      const thumbs = document.getElementById('ocrThumbs');
+      thumbs.classList.remove('hidden');
+      files.forEach(file => {
+        const url = URL.createObjectURL(file);
+        uploadedOcrUrls.push(url);
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = file.name;
+        img.className = 'w-16 h-16 object-cover rounded-lg border border-teal-200 shrink-0 shadow-sm';
+        thumbs.appendChild(img);
+      });
+
+      const progressWrap = document.getElementById('ocrProgressWrap');
+      const statusText = document.getElementById('ocrStatusText');
+      const pctText = document.getElementById('ocrPctText');
+      const progressBar = document.getElementById('ocrProgressBar');
+      const rawDetails = document.getElementById('ocrRawDetails');
+      const rawTextarea = document.getElementById('ocrRawText');
+
+      progressWrap.classList.remove('hidden');
+
+      const geminiKey = getGeminiKey();
+      if (geminiKey) {
+        try {
+          statusText.textContent = `Gemini AI로 사진 ${files.length}장 정밀 인식 중...`;
+          pctText.textContent = '50%';
+          progressBar.style.width = '50%';
+          const ai = await analyzePhotosWithGemini(files, geminiKey);
+          const parsedAi = {
+            user: ai.user || undefined,
+            org: ai.org || undefined,
+            start: ai.start || undefined,
+            end: ai.end || undefined,
+            social: (ai.socialH || ai.socialM) ? { h: Number(ai.socialH) || 0, m: Number(ai.socialM) || 0 } : undefined,
+            physical: (ai.physicalH || ai.physicalM) ? { h: Number(ai.physicalH) || 0, m: Number(ai.physicalM) || 0 } : undefined,
+            house: (ai.houseH || ai.houseM) ? { h: Number(ai.houseH) || 0, m: Number(ai.houseM) || 0 } : undefined,
+            balance: Number(ai.balance) || 0,
+            balanceHours: ai.balanceHours || undefined,
+            amount: Number(ai.amount) || 0,
+            approval: ai.approval || undefined,
+            status: ai.status || undefined
+          };
+          const count = applyParsedToForm(parsedAi);
+          rawTextarea.value = ai.rawText || JSON.stringify(ai, null, 2);
+          rawDetails.classList.remove('hidden');
+          rawDetails.open = false;
+          pctText.textContent = '100%';
+          progressBar.style.width = '100%';
+          statusText.textContent = `Gemini AI 인식 완료! ${count}개 항목을 정확하게 입력했습니다.`;
+          showToast(`Gemini AI가 ${count}개 항목을 자동 입력했습니다!`);
+          return;
+        } catch (err) {
+          console.warn('Gemini Vision failed, falling back to Tesseract:', err);
+          const reason = (err && err.name === 'AbortError')
+            ? '응답 시간 초과(30초)'
+            : (err && err.message ? err.message : '알 수 없는 오류');
+          statusText.textContent = `AI 실패(${reason}) — 기본 OCR로 전환합니다...`;
+          showToast(`AI 인식 실패: ${reason}`);
+        }
+      }
+
+      if (typeof Tesseract === 'undefined') {
+        statusText.textContent = 'OCR 엔진을 불러오지 못했습니다. 인터넷 연결을 확인하거나 직접 입력해 주세요.';
+        pctText.textContent = '!';
+        showToast('사진 미리보기를 추가했습니다. 내용을 확인해 입력해 주세요.');
+        return;
+      }
+
+      let combinedRaw = rawTextarea.value ? rawTextarea.value + '\n\n' : '';
+      let totalApplied = 0;
+
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          statusText.textContent = `사진 분석 중 (${i + 1}/${files.length}): ${file.name}`;
+          const processed = await preprocessImageForOcr(file);
+          const { data } = await Tesseract.recognize(processed, 'kor+eng', {
+            logger: (m) => {
+              if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+                const overall = Math.round(((i + m.progress) / files.length) * 100);
+                pctText.textContent = `${overall}%`;
+                progressBar.style.width = `${overall}%`;
+              } else if (m.status === 'loading language traineddata') {
+                statusText.textContent = '한국어 인식 데이터 불러오는 중 (최초 1회)...';
+              }
+            }
+          });
+          const text = (data && data.text) ? data.text.trim() : '';
+          combinedRaw += `[사진 ${i + 1}: ${file.name}]\n${text}\n\n`;
+          const parsed = parseOcrTextToFields(text);
+          totalApplied += applyParsedToForm(parsed);
+        }
+
+        rawTextarea.value = combinedRaw.trim();
+        rawDetails.classList.remove('hidden');
+        rawDetails.open = totalApplied === 0;
+        pctText.textContent = '100%';
+        progressBar.style.width = '100%';
+
+        if (totalApplied > 0) {
+          statusText.textContent = `완료! 사진에서 ${totalApplied}개 항목을 자동으로 채웠습니다. 숫자를 한 번 확인해 주세요.`;
+          showToast(`${totalApplied}개 항목을 자동으로 입력했습니다!`);
+        } else {
+          statusText.textContent = '글자는 추출했으나 자동 매칭 항목이 적습니다. 원문을 확인해 입력해 주세요.';
+          showToast('추출된 원문을 확인해 주세요.');
+        }
+      } catch (err) {
+        console.warn('OCR error:', err);
+        statusText.textContent = '글자 인식 중 오류가 발생했습니다. 사진을 보며 직접 입력해 주세요.';
+        pctText.textContent = '오류';
+        showToast('사진 인식에 실패했습니다.');
+      }
+    }
+
+    // Event bindings
+    function bindEvents() {
+      document.getElementById('btnPrevMonth').addEventListener('click', () => {
+        viewMonth--;
+        if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+        selectedDate = null;
+        renderAll();
+      });
+
+      document.getElementById('btnNextMonth').addEventListener('click', () => {
+        viewMonth++;
+        if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+        selectedDate = null;
+        renderAll();
+      });
+
+      document.getElementById('btnGoToday').addEventListener('click', () => {
+        const now = new Date();
+        viewYear = now.getFullYear();
+        viewMonth = now.getMonth();
+        selectedDate = `${viewYear}-${pad(viewMonth + 1)}-${pad(now.getDate())}`;
+        renderAll();
+      });
+
+      document.getElementById('btnNewMemo').addEventListener('click', () => openModal());
+
+      // Photo OCR upload bindings
+      const headerPhotoInput = document.getElementById('headerPhotoInput');
+      const modalPhotoInput = document.getElementById('modalPhotoInput');
+      // Google Keep paste autofill bindings
+      const keepPasteInput = document.getElementById('keepPasteInput');
+      const pasteStatusText = document.getElementById('pasteStatusText');
+
+      function runKeepPasteParse(rawText) {
+        const cleaned = (rawText || '').trim();
+        if (!cleaned) {
+          pasteStatusText.textContent = '먼저 Keep에서 복사한 글자를 붙여넣어 주세요.';
+          return;
+        }
+        const parsed = parseOcrTextToFields(cleaned);
+        const count = applyParsedToForm(parsed);
+        if (count > 0) {
+          pasteStatusText.textContent = `완료! ${count}개 항목을 자동으로 채웠습니다. 저장 후 원본 Keep 메모를 삭제하세요.`;
+          showToast(`${count}개 항목을 자동 입력했습니다!`);
+        } else {
+          pasteStatusText.textContent = '인식된 항목이 없습니다. 날짜·시간·잔액 등 형식을 확인해 주세요.';
+          showToast('자동 매칭된 항목이 없습니다.');
+        }
+      }
+
+      document.getElementById('btnPasteHeader').addEventListener('click', () => {
+        openModal();
+        setTimeout(() => keepPasteInput.focus(), 50);
+      });
+
+      document.getElementById('btnApplyPaste').addEventListener('click', () => {
+        runKeepPasteParse(keepPasteInput.value);
+      });
+
+      document.getElementById('btnClearPaste').addEventListener('click', () => {
+        keepPasteInput.value = '';
+        pasteStatusText.textContent = '붙여넣기 하면 자동으로 분석합니다.';
+        keepPasteInput.focus();
+      });
+
+      keepPasteInput.addEventListener('paste', () => {
+        setTimeout(() => runKeepPasteParse(keepPasteInput.value), 30);
+      });
+
+      document.getElementById('btnPhotoUploadHeader').addEventListener('click', () => {
+        headerPhotoInput.click();
+      });
+      headerPhotoInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          if (document.getElementById('memoModal').classList.contains('hidden')) openModal();
+          if (e.target.files.length >= 1) setSlotPreview(1, e.target.files[0]);
+          if (e.target.files.length >= 2) setSlotPreview(2, e.target.files[1]);
+          handleOcrFiles(e.target.files);
+          e.target.value = '';
+        }
+      });
+      function setSlotPreview(slotNum, file) {
+        const preview = document.getElementById(`slot${slotNum}Preview`);
+        const placeholder = document.getElementById(`slot${slotNum}Placeholder`);
+        const url = URL.createObjectURL(file);
+        uploadedOcrUrls.push(url);
+        preview.src = url;
+        preview.classList.remove('hidden');
+        placeholder.classList.add('hidden');
+      }
+
+      document.getElementById('slot1Input').addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          setSlotPreview(1, e.target.files[0]);
+          handleOcrFiles([e.target.files[0]]);
+          e.target.value = '';
+        }
+      });
+
+      document.getElementById('slot2Input').addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          setSlotPreview(2, e.target.files[0]);
+          handleOcrFiles([e.target.files[0]]);
+          e.target.value = '';
+        }
+      });
+
+      document.getElementById('btnCopyPreview').addEventListener('click', () => {
+        const txt = document.getElementById('keepLivePreview').textContent;
+        copyText(txt);
+      });
+
+      modalPhotoInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length >= 1) setSlotPreview(1, e.target.files[0]);
+        if (e.target.files && e.target.files.length >= 2) setSlotPreview(2, e.target.files[1]);
+        if (e.target.files && e.target.files.length > 0) {
+          handleOcrFiles(e.target.files);
+          e.target.value = '';
+        }
+      });
+
+      const dropZone = document.getElementById('ocrDropZone');
+      ['dragenter', 'dragover'].forEach(ev => {
+        dropZone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dropZone.classList.add('border-teal-500', 'bg-teal-100/60');
+        });
+      });
+      ['dragleave', 'drop'].forEach(ev => {
+        dropZone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dropZone.classList.remove('border-teal-500', 'bg-teal-100/60');
+        });
+      });
+      dropZone.addEventListener('drop', (e) => {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          handleOcrFiles(e.dataTransfer.files);
+        }
+      });
+      document.getElementById('btnCloseModal').addEventListener('click', closeModal);
+      document.getElementById('btnCancelModal').addEventListener('click', closeModal);
+
+      ['fStart', 'fEnd', 'fSocialH', 'fSocialM', 'fPhysicalH', 'fPhysicalM', 'fHouseH', 'fHouseM', 'fBalance', 'fBalanceHours'].forEach(id => {
+        document.getElementById(id).addEventListener('input', updateLiveSum);
+      });
+
+      document.getElementById('memoForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const editId = document.getElementById('editId').value;
+        const start = document.getElementById('fStart').value;
+        const end = document.getElementById('fEnd').value;
+
+        if (!start || !end) {
+          showToast('시작/종료 일시를 입력해 주세요.');
+          return;
+        }
+        if (new Date(end) < new Date(start)) {
+          showToast('종료 시간이 시작 시간보다 빠를 수 없습니다.');
+          return;
+        }
+
+        const record = {
+          id: editId || 'memo-' + Date.now(),
+          user: document.getElementById('fUser').value.trim(),
+          org: document.getElementById('fOrg').value.trim(),
+          start, end,
+          socialMin: (Number(document.getElementById('fSocialH').value) || 0) * 60 + (Number(document.getElementById('fSocialM').value) || 0),
+          physicalMin: (Number(document.getElementById('fPhysicalH').value) || 0) * 60 + (Number(document.getElementById('fPhysicalM').value) || 0),
+          houseMin: (Number(document.getElementById('fHouseH').value) || 0) * 60 + (Number(document.getElementById('fHouseM').value) || 0),
+          balance: Number(document.getElementById('fBalance').value) || 0,
+          balanceHours: document.getElementById('fBalanceHours').value.trim(),
+          amount: Number(document.getElementById('fAmount').value) || 0,
+          approval: document.getElementById('fApproval').value.trim(),
+          status: document.getElementById('fStatus').value,
+          note: document.getElementById('fNote').value.trim()
+        };
+
+        if (editId) {
+          const idx = memos.findIndex(x => x.id === editId);
+          if (idx !== -1) memos[idx] = record;
+          showToast('메모가 수정되었습니다.');
+        } else {
+          memos.push(record);
+          const [ry, rm] = start.split('-').map(Number);
+          viewYear = ry;
+          viewMonth = rm - 1;
+          showToast('새 메모가 저장되었습니다.');
+        }
+
+        saveMemos();
+        closeModal();
+        renderAll();
+      });
+
+      document.getElementById('memoList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        const id = btn.dataset.id;
+        const item = memos.find(x => x.id === id);
+        if (!item) return;
+
+        if (action === 'copy') {
+          copyText(formatMemoForKeep(item));
+        } else if (action === 'edit') {
+          openModal(item);
+        } else if (action === 'delete') {
+          pendingDeleteId = id;
+          document.getElementById('deleteModal').classList.remove('hidden');
+        }
+      });
+
+      document.getElementById('btnCancelDelete').addEventListener('click', () => {
+        pendingDeleteId = null;
+        document.getElementById('deleteModal').classList.add('hidden');
+      });
+
+      document.getElementById('btnConfirmDelete').addEventListener('click', () => {
+        if (pendingDeleteId) {
+          memos = memos.filter(x => x.id !== pendingDeleteId);
+          saveMemos();
+          pendingDeleteId = null;
+          document.getElementById('deleteModal').classList.add('hidden');
+          renderAll();
+          showToast('메모가 삭제되었습니다.');
+        }
+      });
+
+      document.getElementById('btnClearDateFilter').addEventListener('click', () => {
+        selectedDate = null;
+        renderAll();
+      });
+
+      document.getElementById('searchInput').addEventListener('input', () => renderMemoList(getMonthMemos()));
+      document.getElementById('sortOrder').addEventListener('change', () => renderMemoList(getMonthMemos()));
+
+      document.getElementById('btnCopyMonthKeep').addEventListener('click', () => {
+        const items = (selectedDate
+          ? getMonthMemos().filter(m => getMemoDateKey(m) === selectedDate)
+          : getMonthMemos()
+        ).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+
+        if (items.length === 0) {
+          showToast('복사할 메모가 없습니다.');
+          return;
+        }
+        const header = selectedDate
+          ? `📅 ${selectedDate} 활동 지원 기록\n`
+          : `📅 ${viewYear}년 ${viewMonth + 1}월 활동 지원 기록\n`;
+        const body = items.map(formatMemoForKeep).join('\n\n---\n\n');
+        copyText(header + '\n' + body);
+      });
+
+      document.getElementById('btnExportCsv').addEventListener('click', exportCsv);
+      document.getElementById('btnExportCsvModal').addEventListener('click', exportCsv);
+
+      document.getElementById('btnBackupOpen').addEventListener('click', () => {
+        document.getElementById('backupModal').classList.remove('hidden');
+      });
+      document.getElementById('btnCloseBackup').addEventListener('click', () => {
+        document.getElementById('backupModal').classList.add('hidden');
+      });
+      document.getElementById('btnDownloadJson').addEventListener('click', downloadJson);
+
+      document.getElementById('inputRestoreJson').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(reader.result);
+            if (!Array.isArray(parsed)) throw new Error('형식 오류');
+            memos = parsed;
+            saveMemos();
+            document.getElementById('backupModal').classList.add('hidden');
+            renderAll();
+            showToast(`${memos.length}건의 메모를 복원했습니다.`);
+          } catch (err) {
+            showToast('올바른 JSON 백업 파일이 아닙니다.');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
+      document.getElementById('btnResetSample').addEventListener('click', () => {
+        memos = JSON.parse(JSON.stringify(DEFAULT_MEMOS));
+        saveMemos();
+        viewYear = 2026;
+        viewMonth = 11;
+        selectedDate = null;
+        document.getElementById('backupModal').classList.add('hidden');
+        renderAll();
+        showToast('초기 예시 데이터로 복구되었습니다.');
+      });
+      // Gemini API Key settings bindings
+      document.getElementById('btnSaveAiKey').addEventListener('click', () => {
+        const key = document.getElementById('geminiApiKeyInput').value.trim();
+        if (!key) {
+          showToast('API 키를 입력해 주세요.');
+          return;
+        }
+        setGeminiKey(key);
+        document.getElementById('aiKeyDetails').open = false;
+        showToast('Gemini AI 사진 인식이 활성화되었습니다!');
+      });
+
+      document.getElementById('btnClearAiKey').addEventListener('click', () => {
+        document.getElementById('geminiApiKeyInput').value = '';
+        setGeminiKey('');
+        showToast('API 키가 삭제되어 기본 OCR로 전환됩니다.');
+      });
+    }
+
+    // Init
+    memos = loadMemos();
+    bindEvents();
+    updateAiBadge();
+    renderAll();
+  </script>
+</body>
+</html>
